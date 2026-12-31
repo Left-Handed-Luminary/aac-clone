@@ -26,24 +26,50 @@ jobs:
       - run: npm run build
       - run: test -s dist/index.html
       - run: grep -q 'src="/aac-clone/assets/' dist/index.html
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          path: dist
+          name: site
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
 
-  deploy:
+  publish:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: build
     permissions:
+      contents: write
       pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     concurrency:
       group: pages
       cancel-in-progress: false
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: gh-pages
+          path: site
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: site
+          path: dist
+      - name: Publish static assets without running application code
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -s dist/index.html
+          test -d dist/assets
+          test -z "$(find dist -type l -print -quit)"
+          cp -R dist/assets dist/index.html dist/vite.svg site/
+          cd site
+          touch .nojekyll
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- .nojekyll assets index.html vite.svg
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish AAC build $GITHUB_SHA"
+            git push origin HEAD:gh-pages
+          fi
+          # GITHUB_TOKEN pushes do not automatically start a Pages build.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
